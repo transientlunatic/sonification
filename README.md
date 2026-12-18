@@ -10,6 +10,7 @@ bandpassed, and written as a WAV file.  A matching waveform template
 ```bash
 pip install -e .                       # core (strain data only)
 pip install -e ".[waveform]"           # + pycbc for waveform templates
+pip install -e ".[gwresults]"          # + gwresults catalog (masses/spins from LVK posteriors)
 pip install -e ".[waveform,dev]"       # + dev tools (pytest, ruff)
 ```
 
@@ -53,6 +54,20 @@ sonify batch --catalog gwosc --output-dir ./audio --no-waveform
 
 # No pitch-shift variants
 sonify batch --catalog gwtc4-all.json --no-all-variants
+```
+
+### Use the gwresults catalog
+
+[gwresults](https://pypi.org/project/gwresults/) provides the event list and
+GPS times offline, and fetches posterior medians for masses and spins from
+the LVK data releases.  Posterior files are large, so they are only
+downloaded (and cached) when a waveform is actually generated — runs where
+everything already exists with `--skip-existing` download nothing.
+
+```bash
+pip install "gw-sonification[gwresults,waveform]"
+sonify batch --catalog gwresults:GWTC-4.1 --output-dir ./audio
+sonify event GW150914 --catalog gwresults
 ```
 
 ### Check progress
@@ -193,3 +208,21 @@ For waveform templates (`Waveform`):
 Strain data is downloaded from [GWOSC](https://gwosc.org) and cached by gwpy.
 Waveform templates use the `IMRPhenomXPHM` approximant from
 [PyCBC](https://pycbc.org).
+
+## Development
+
+```bash
+pip install -e ".[waveform,dev]"
+ruff check .
+pytest
+```
+
+Tests run offline; GWOSC and PyCBC calls are not exercised. Releases are
+published to PyPI by pushing a `v*` tag (see `.github/workflows/release.yml`).
+
+The companion Flutter tablet app lives in a separate repository,
+`sonification-app`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

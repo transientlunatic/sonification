@@ -10,11 +10,16 @@ Built-in providers:
 
     GWOSCCatalog   Live queries to the GWOSC API (default).
     JSONCatalog    Reads a local JSON file in the GWTC catalog format.
+    GWResultsCatalog
+                   Event list and GPS times from the bundled ``gwresults``
+                   registry; masses/spins are fetched lazily from posterior
+                   files.  Requires ``pip install gw-sonification[gwresults]``.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -124,3 +129,134 @@ class JSONCatalog(CatalogProvider):
 
     def list_events(self) -> list[str]:
         return sorted(self._events.keys())
+
+
+class _LazyEventParameters(EventParameters):
+    """
+    EventParameters whose mass/spin fields are computed on first access.
+
+    ``loader`` is a zero-argument callable returning a dict with any of the
+    keys ``mass1``, ``mass2``, ``spin1z``, ``spin2z``.  It is called at most
+    once, and only if one of those attributes is actually read — so code paths
+    that never need them (e.g. ``--skip-existing``) trigger no downloads.
+    """
+
+    _LAZY = ("mass1", "mass2", "spin1z", "spin2z")
+
+    def __init__(self, name, gps, detectors, loader) -> None:
+        self._loader = loader
+        self._lazy_values: Optional[dict] = None
+        super().__init__(name=name, gps=gps, detectors=detectors)
+
+    def _values(self) -> dict:
+        if self._lazy_values is None:
+            self._lazy_values = dict(self._loader())
+        return self._lazy_values
+
+
+def _lazy_property(key: str) -> property:
+    def getter(self):
+        return self._values().get(key)
+
+    def setter(self, value):  # assigned None by the dataclass __init__; ignore
+        pass
+
+    return property(getter, setter)
+
+
+for _key in _LazyEventParameters._LAZY:
+    setattr(_LazyEventParameters, _key, _lazy_property(_key))
+
+
+_FULL_NAME_RE = re.compile(r"^(?P<short>GW\d{6})_\d{6}$")
+
+
+class GWResultsCatalog(CatalogProvider):
+    """
+    Catalog provider backed by the `gwresults <https://pypi.org/project/gwresults/>`_
+    package.
+
+    * ``list_events()`` and GPS times come from gwresults' bundled event
+      registry, so listing works offline.
+    * Detectors come from the GWOSC API.
+    * Source-frame masses and aligned spins (posterior medians) are *lazy*:
+      the posterior file is only downloaded (and cached by gwresults) when
+      those values are first read, i.e. when a waveform is actually generated.
+
+    Event names follow GWOSC convention: the short date-only form
+    (``GW150914``) where it is unambiguous, otherwise the full form
+    (``GW190521_030229``).  Either form is accepted by :meth:`get_event`.
+
+    Parameters
+    ----------
+    catalogue:
+        Restrict :meth:`list_events` to one catalogue, e.g. ``"GWTC-4.1"``.
+    """
+
+    def __init__(self, catalogue: Optional[str] = None) -> None:
+        self.catalogue = catalogue
+
+    @staticmethod
+    def _registry():
+        try:
+            from gwresults import registry
+        except ImportError as exc:
+            raise ImportError(
+                "gwresults is required for GWResultsCatalog. "
+                "Install it with: pip install gw-sonification[gwresults]"
+            ) from exc
+        return registry
+
+    def _public_name(self, full: str, all_names: list[str]) -> str:
+        m = _FULL_NAME_RE.match(full)
+        if not m:
+            return full
+        short = m.group("short")
+        n_same_date = sum(1 for n in all_names if n.startswith(f"{short}_"))
+        return short if n_same_date == 1 else full
+
+    def list_events(self) -> list[str]:
+        registry = self._registry()
+        everything = registry.list_events()
+        selected = registry.list_events(self.catalogue) if self.catalogue else everything
+        return sorted({self._public_name(n, everything) for n in selected})
+
+    def get_event(self, name: str) -> EventParameters:
+        from gwosc.datasets import event_detectors
+
+        registry = self._registry()
+        try:
+            entry = registry.lookup(name)
+        except KeyError as exc:  # RegistryError subclasses KeyError
+            raise KeyError(f"Event {name!r} not found in gwresults registry") from exc
+
+        return _LazyEventParameters(
+            name=name,
+            gps=float(entry["gps_time"]),
+            detectors=list(event_detectors(name)),
+            loader=lambda: self._load_posterior_medians(name),
+        )
+
+    @staticmethod
+    def _load_posterior_medians(name: str) -> dict:
+        import numpy as np
+        from gwresults import io, posterior
+
+        path = posterior.get(name)
+        analyses = io.list_analyses(path)
+        # Prefer the mixed-waveform analysis if the file has one.
+        analysis = next((a for a in analyses if "mixed" in a.lower()), None)
+
+        fields = {
+            "mass1": "mass_1_source",
+            "mass2": "mass_2_source",
+            "spin1z": "spin_1z",
+            "spin2z": "spin_2z",
+        }
+        out: dict = {}
+        with io.open_posterior_samples(path, analysis) as samples:
+            available = samples.dtype.names or ()
+            for key, column in fields.items():
+                if column in available:
+                    out[key] = float(np.median(samples[column][:]))
+        return out

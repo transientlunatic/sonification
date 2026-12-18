@@ -293,19 +293,25 @@ class Waveform:
 
         Any extra keyword arguments are forwarded to the constructor.
         """
-        params: dict = {}
-        if event_params.mass1 is not None:
-            params["mass1"] = event_params.mass1
-        if event_params.mass2 is not None:
-            params["mass2"] = event_params.mass2
-        if event_params.spin1z is not None:
-            params["spin1z"] = event_params.spin1z
-        if event_params.spin2z is not None:
-            params["spin2z"] = event_params.spin2z
-        return cls(params, **kwargs)
+        wf = cls({}, **kwargs)
+        # Resolved lazily in _generate(), so catalogs with expensive
+        # parameter lookups are not queried when output is skipped.
+        wf._event_params = event_params
+        return wf
+
+    def _resolve_event_params(self) -> None:
+        ep = getattr(self, "_event_params", None)
+        if ep is None:
+            return
+        self._event_params = None
+        for key in ("mass1", "mass2", "spin1z", "spin2z"):
+            value = getattr(ep, key)
+            if value is not None:
+                self.params[key] = value
 
     def _generate(self, sample_rate: int = 4096) -> tuple[np.ndarray, int]:
         """Generate the time-domain plus-polarisation waveform."""
+        self._resolve_event_params()
         try:
             from pycbc import waveform as pcw
         except ImportError as exc:

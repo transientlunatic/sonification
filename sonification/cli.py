@@ -34,7 +34,7 @@ from typing import Optional
 
 import click
 
-from .catalog import CatalogProvider, GWOSCCatalog, JSONCatalog
+from .catalog import CatalogProvider, GWOSCCatalog, GWResultsCatalog, JSONCatalog
 from .core import Event, Waveform
 from .effects import AudioEffect, PitchShift
 
@@ -46,6 +46,10 @@ from .effects import AudioEffect, PitchShift
 def _make_catalog(catalog_path: Optional[str]) -> CatalogProvider:
     if catalog_path is None or catalog_path.lower() == "gwosc":
         return GWOSCCatalog()
+    if catalog_path.lower() == "gwresults":
+        return GWResultsCatalog()
+    if catalog_path.lower().startswith("gwresults:"):
+        return GWResultsCatalog(catalogue=catalog_path.split(":", 1)[1])
     return JSONCatalog(catalog_path)
 
 
@@ -116,7 +120,8 @@ def cli() -> None:
 )
 @click.option(
     "--catalog", default=None, metavar="PATH|gwosc",
-    help="Catalog source: path to a GWTC JSON file, or 'gwosc' for live API (default).",
+    help="Catalog source: path to a GWTC JSON file, 'gwosc' for the live API "
+         "(default), or 'gwresults[:CATALOGUE]' to use the gwresults registry.",
 )
 @click.option(
     "--all-variants", is_flag=True, default=False,
@@ -175,7 +180,7 @@ def event_cmd(
 @cli.command("batch")
 @click.option(
     "--catalog", required=True, metavar="PATH|gwosc",
-    help="Catalog source: path to a GWTC JSON file, or 'gwosc'.",
+    help="Catalog source: path to a GWTC JSON file, 'gwosc', or 'gwresults[:CATALOGUE]'.",
 )
 @click.option(
     "--output-dir", "-o", default=".", show_default=True,

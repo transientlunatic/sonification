@@ -16,7 +16,7 @@ Or via the CLI::
     sonify event GW150914 --all-variants --output-dir ./audio
 """
 
-from .catalog import CatalogProvider, EventParameters, GWOSCCatalog, JSONCatalog
+from .catalog import CatalogProvider, EventParameters, GWOSCCatalog, GWResultsCatalog, JSONCatalog
 from .core import Event, Waveform
 from .effects import AudioEffect, PitchShift, TimeStretch
 
@@ -27,6 +27,7 @@ __all__ = [
     "EventParameters",
     "GWOSCCatalog",
     "JSONCatalog",
+    "GWResultsCatalog",
     "AudioEffect",
     "PitchShift",
     "TimeStretch",
